@@ -1,7 +1,8 @@
 import { initDb } from '$lib/server/db/setup';
 import { cleanupExpiredSessions, validateSession, invalidateSession } from '$lib/server/auth';
 import { checkRateLimit } from '$lib/server/security/limiter';
-import { redirect, type Handle, type HandleServerError } from '@sveltejs/kit';
+import { redirect } from '@sveltejs/kit';
+import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { cleanupExpiredDrafts } from '$lib/server/csv/pipeline';
 import { db } from '$lib/server/db';
 import { rateLimitRecords } from '$lib/server/db/schema';

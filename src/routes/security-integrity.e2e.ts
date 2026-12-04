@@ -104,7 +104,8 @@ test('cross-project identifiers and parallel mutations stay isolated', async ({ 
 			}
 		});
 		const crossSource = await readActionResult(crossSourceResponse);
-		expect(crossSourceResponse.status(), crossSource.body).toBe(200);
+		// kit 3 propagates a failed action's status as the HTTP status; kit 2 always answered 200.
+		expect(crossSourceResponse.status(), crossSource.body).toBe(400);
 		expect(crossSource.result.type).toBe('failure');
 		expect(crossSource.result.status).toBe(400);
 		expect(crossSource.body).toContain('does not belong to this project');
