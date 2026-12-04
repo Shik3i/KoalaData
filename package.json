@@ -34,7 +34,7 @@
                     "db:studio":  "drizzle-kit studio"
                 },
     "overrides":  {
-                      "cookie":  "0.7.2",
+                      "cookie": "^2.0.1",
                       "@esbuild-kit/core-utils":  {
                                                       "esbuild":  "0.25.12"
                                                   }
@@ -44,7 +44,7 @@
                             "@emnapi/core":  "^1.11.3",
                             "@emnapi/runtime":  "^1.11.3",
                             "@playwright/test":  "^1.64.1",
-                            "@sveltejs/adapter-node": "^5.5.4",
+                            "@sveltejs/adapter-node": "^6.0.6",
                             "@sveltejs/kit": "^3.5.0",
                             "@sveltejs/vite-plugin-svelte":  "^7.1.2",
                             "@types/better-sqlite3":  "^7.6.13",

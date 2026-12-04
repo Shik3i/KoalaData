@@ -15,7 +15,7 @@
 	}
 
 	function pageUrl(targetPage: number): string {
-		const params = new URLSearchParams(page.url.searchParams);
+		const params = new URLSearchParams(page.url.searchParams.toString());
 		params.set('page', String(targetPage));
 		return `/discover?${params.toString()}`;
 	}
