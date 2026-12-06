@@ -5,6 +5,13 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # Playwright 1.65 bundles Firefox build 1572, whose content process segfaults when an
+      # element's aria-labelledby reflection is read from two JS worlds
+      # (microsoft/playwright#43967, Mozilla bug 2090055). Fixed by Firefox build r1575 in
+      # Playwright 1.66, so allow 1.65.x to be skipped until that release lands.
+      - dependency-name: "@playwright/test"
+        versions: ["1.65.x"]
     groups:
       npm-minor-patch:
         update-types:
