@@ -7,10 +7,15 @@ WORKDIR /app
 RUN apk add --no-cache python3 make g++ gcc
 
 COPY package*.json ./
+# esbuild haengt nur an drizzle-kit (bis rc.5); rc.6 bringt es nicht mehr mit,
+# dann wuerde "install-scripts approve esbuild" mit ENOMATCH abbrechen.
 RUN npm install --global npm@12.0.1 \
     && npm ci --ignore-scripts \
-    && npm install-scripts approve better-sqlite3 esbuild --no-allow-scripts-pin \
-    && npm rebuild better-sqlite3 esbuild
+    && npm install-scripts approve better-sqlite3 --no-allow-scripts-pin \
+    && npm rebuild better-sqlite3 \
+    && if node -e "const p=require('./package-lock.json').packages;process.exit(Object.keys(p).some(k=>k==='node_modules/esbuild'||k.endsWith('/esbuild'))?0:1)"; then \
+         npm install-scripts approve esbuild --no-allow-scripts-pin && npm rebuild esbuild; \
+       else echo "esbuild nicht im Abhaengigkeitsbaum"; fi
 
 COPY . .
 RUN npm run build
