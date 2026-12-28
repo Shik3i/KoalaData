@@ -124,7 +124,7 @@ Use `GET /api/health` for container or reverse-proxy health checks. It reports s
 
 Signed-in users can create personal API keys under **Account → API Keys** (`/app/account/tokens`). A key is shown once at creation (`kda_…`), stored only as a SHA-256 hash, expires after 30, 90, or 365 days (or never), and can be revoked at any time.
 
-Requests to `/api/v1` authenticate with `Authorization: Bearer <key>` only — session cookies are never read. A key acts with its owner's permissions: it can list accessible projects, read metric coverage and effective time series, inspect import history, upload CSV exports (auto-imported for recognized store reports, otherwise staged for an explicit column mapping), discard drafts, and — for owners and admins — roll back completed imports.
+Requests to `/api/v1` authenticate with `Authorization: Bearer <key>` only — session cookies are never read. A key acts with its owner's permissions: it can create projects, list accessible projects, read metric coverage and effective time series, inspect import history, upload CSV exports (auto-imported for recognized store reports, otherwise staged for an explicit column mapping), discard drafts, and — for owners and admins — roll back completed imports.
 
 ```bash
 curl -H "Authorization: Bearer $KOALADATA_KEY" https://data.example.com/api/v1/me

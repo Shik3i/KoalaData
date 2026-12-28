@@ -48,6 +48,7 @@ Signed-in users manage keys under **Account → API Keys** (`/app/account/tokens
 | --- | --- | --- |
 | `GET` | `/me` | Key owner, key metadata, server time |
 | `GET` | `/projects` | Projects the owner can access, with role |
+| `POST` | `/projects` | Create a project owned by the key owner |
 | `GET` | `/projects/{projectId}` | Project, data sources, metrics with observation coverage |
 | `GET` | `/projects/{projectId}/observations?metric=` | Effective time series of one metric (`from`, `to` optional) |
 | `GET` | `/projects/{projectId}/imports` | Import history, newest first (`limit`, `cursor`) |
@@ -85,6 +86,41 @@ open-source and verification flags plus:
 - `metrics`: `id`, `source_id`, `metric_type`, `name`, `unit`, `aggregation`,
   `is_cumulative`, `participates_in_leaderboard`, `first_date`, `last_date`,
   `observation_count` (coverage over completed, non-reverted imports)
+
+### `POST /projects`
+
+Creates a project owned by the key owner. The body is JSON (max 64 KB) with
+snake_case keys; validation, the per-owner project limit, slug handling, the
+initial Chrome Web Store source, and the `create_project` audit event match the
+web form at `/app/projects/new`.
+
+| Field | Required | Notes |
+| --- | --- | --- |
+| `name` | yes | 3–100 characters; slug is derived from it |
+| `short_description` | yes | 5–200 characters |
+| `full_description` | no | up to 2000 characters |
+| `category` | yes | `productivity`, `entertainment`, `developer-tools`, `accessibility`, `privacy`, `social`, `shopping`, `education`, `other` |
+| `pricing_model` | yes | `free`, `freemium`, `paid` |
+| `visibility` | yes | `public`, `unlisted`, `private` |
+| `is_open_source` | no | boolean, default `false`; requires `repository_url` |
+| `repository_url` | no | HTTPS URL |
+| `website_url` | no | HTTPS URL |
+| `store_url` | no | Chrome Web Store detail URL; creates the `chrome_web_store` source |
+
+Returns `201` with `{ "project": { … } }` (same shape as `/projects/{projectId}`
+minus `sources`/`metrics`). New projects start with `moderation_status: "hidden"`
+and are listed publicly only after an admin approves them. A reached project
+limit answers `409 conflict`.
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $KOALADATA_API_KEY" \
+  -H "Content-Type: application/json" -d '{
+    "name": "KoalaShot",
+    "short_description": "Privacy-first full-page screenshots",
+    "category": "productivity", "pricing_model": "free", "visibility": "public",
+    "is_open_source": true, "repository_url": "https://github.com/Shik3i/KoalaShot"
+  }' "$BASE/projects"
+```
 
 ### `GET /projects/{projectId}/observations`
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `POST /api/v1/projects` to create a project through the JSON API with the same validation, project limit, slug rules, initial Chrome Web Store source, and audit event as the web form. Project creation is now shared by both entry points in `src/lib/server/project-create.ts`; the web form answers `409` when the project limit is reached.
+
 ## v1.5.19 - 2026-12-28
 
 - Add personal API keys: signed-in users create, list, and revoke keys under `/app/account/tokens` (linked from the account settings navigation). Keys use the `kda_` format, are shown once at creation, are stored only as SHA-256 hashes with a 12-character display prefix, optionally expire after 30/90/365 days or never, and are capped at 20 non-revoked keys per account.

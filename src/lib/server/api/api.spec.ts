@@ -1,13 +1,13 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import crypto from 'crypto';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { initDb } from '../db/setup';
 import db from '../db';
-import { apiTokens, dataSources, importBatches, metricDefinitions, projectEvents, projectMembers, projects, users } from '../db/schema';
+import { apiTokens, auditLogs, dataSources, importBatches, metricDefinitions, projectEvents, projectMembers, projects, users } from '../db/schema';
 import { generateApiToken, hashApiToken, apiTokenDisplayPrefix } from '../api-token';
 import { API_FAILURE_RATE_LIMIT, API_TOKEN_RATE_LIMIT, authenticateApiRequest } from './auth';
 import { GET as getMe } from '../../../routes/api/v1/me/+server';
-import { GET as listProjects } from '../../../routes/api/v1/projects/+server';
+import { GET as listProjects, POST as createProjectRoute } from '../../../routes/api/v1/projects/+server';
 import { GET as getProject } from '../../../routes/api/v1/projects/[projectId]/+server';
 import { GET as getObservations } from '../../../routes/api/v1/projects/[projectId]/observations/+server';
 import { GET as listImports, POST as uploadImport } from '../../../routes/api/v1/projects/[projectId]/imports/+server';
@@ -795,5 +795,132 @@ describe('/api/v1 import pipeline', () => {
 		const response = await callRoute(catchAllGet, bearerOptions(user, '/api/v1/nope'));
 		expect(response.status).toBe(404);
 		expect((await readJson(response)).error.code).toBe('not_found');
+	});
+});
+
+
+describe('POST /api/v1/projects', () => {
+	const validBody = {
+		name: 'KoalaShot',
+		short_description: 'Privacy-first full-page screenshots',
+		full_description: 'Captures a complete page as one PNG and annotates it locally.',
+		category: 'productivity',
+		pricing_model: 'free',
+		visibility: 'public',
+		is_open_source: true,
+		repository_url: 'https://github.com/Shik3i/KoalaShot',
+		store_url: 'https://chromewebstore.google.com/detail/abcdefghijklmnopabcdefghijklmnop'
+	};
+
+	function postProject(user: SafeUser, body: unknown) {
+		return callRoute(
+			createProjectRoute,
+			bearerOptions(user, '/api/v1/projects', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: typeof body === 'string' ? body : JSON.stringify(body)
+			})
+		);
+	}
+
+	it('creates a project with the same rules as the web form', async () => {
+		const user = await createUser('creator');
+		const response = await postProject(user, validBody);
+		expect(response.status).toBe(201);
+		expect(response.headers.get('cache-control')).toBe('no-store');
+		const body = await readJson(response);
+		expect(body.project.name).toBe('KoalaShot');
+		expect(body.project.slug).toContain('koalashot');
+		expect(body.project.role).toBe('owner');
+		expect(body.project.moderation_status).toBe('hidden');
+		expect(body.project.visibility).toBe('public');
+		expect(body.project.is_open_source).toBe(true);
+		expect(body.project.pricing_model).toBe('free');
+
+		const row = (await db.select().from(projects).where(eq(projects.id, body.project.id)).limit(1))[0];
+		expect(row.ownerId).toBe(user.id);
+		expect(row.moderationReason).toBe('Awaiting initial listing review.');
+		expect(row.repositoryUrl).toBe('https://github.com/Shik3i/KoalaShot');
+
+		const sources = await db.select().from(dataSources).where(eq(dataSources.projectId, row.id));
+		expect(sources).toHaveLength(1);
+		expect(sources[0].sourceType).toBe('chrome_web_store');
+		expect(sources[0].externalUrl).toBe(validBody.store_url);
+
+		const audits = await db
+			.select()
+			.from(auditLogs)
+			.where(and(eq(auditLogs.actorId, user.id), eq(auditLogs.action, 'create_project')));
+		expect(audits).toHaveLength(1);
+		expect(audits[0].targetId).toBe(row.id);
+	});
+
+	it('creates a minimal project without store source and defaults is_open_source to false', async () => {
+		const user = await createUser('minimal');
+		const response = await postProject(user, {
+			name: 'Minimal Tool',
+			short_description: 'Small description',
+			category: 'other',
+			pricing_model: 'freemium',
+			visibility: 'unlisted'
+		});
+		expect(response.status).toBe(201);
+		const body = await readJson(response);
+		expect(body.project.is_open_source).toBe(false);
+		expect(body.project.store_url).toBeNull();
+		const sources = await db.select().from(dataSources).where(eq(dataSources.projectId, body.project.id));
+		expect(sources).toHaveLength(0);
+	});
+
+	it('rejects invalid JSON, wrong types, and rule violations with 400', async () => {
+		const user = await createUser('badcreator');
+
+		const badJson = await postProject(user, '{not json');
+		expect(badJson.status).toBe(400);
+		expect((await readJson(badJson)).error.code).toBe('invalid_request');
+
+		const arrayBody = await postProject(user, []);
+		expect(arrayBody.status).toBe(400);
+
+		const wrongType = await postProject(user, { ...validBody, name: 42 });
+		expect(wrongType.status).toBe(400);
+		expect((await readJson(wrongType)).error.message).toContain('"name"');
+
+		const wrongBool = await postProject(user, { ...validBody, is_open_source: 'yes' });
+		expect(wrongBool.status).toBe(400);
+
+		const noRepo = await postProject(user, { ...validBody, repository_url: '' });
+		expect(noRepo.status).toBe(400);
+		expect((await readJson(noRepo)).error.message).toContain('repository URL');
+
+		const badCategory = await postProject(user, { ...validBody, category: 'games' });
+		expect(badCategory.status).toBe(400);
+
+		const httpRepo = await postProject(user, { ...validBody, repository_url: 'http://github.com/x/y' });
+		expect(httpRepo.status).toBe(400);
+
+		const created = await db.select().from(projects).where(eq(projects.ownerId, user.id));
+		expect(created).toHaveLength(0);
+	});
+
+	it('answers 409 once the owner reached the project limit', async () => {
+		const user = await createUser('limited');
+		for (let i = 0; i < 5; i++) {
+			await createProject(user.id);
+		}
+		const response = await postProject(user, validBody);
+		expect(response.status).toBe(409);
+		const body = await readJson(response);
+		expect(body.error.code).toBe('conflict');
+		expect(body.error.message).toContain('Project limit reached');
+		expect(await db.select().from(projects).where(eq(projects.ownerId, user.id))).toHaveLength(5);
+	});
+
+	it('requires authentication', async () => {
+		const response = await callRoute(
+			createProjectRoute,
+			{ user: null, path: '/api/v1/projects', method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(validBody) }
+		);
+		expect(response.status).toBe(401);
 	});
 });
