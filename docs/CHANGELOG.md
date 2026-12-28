@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Add personal API keys: signed-in users create, list, and revoke keys under `/app/account/tokens` (linked from the account settings navigation). Keys use the `kda_` format, are shown once at creation, are stored only as SHA-256 hashes with a 12-character display prefix, optionally expire after 30/90/365 days or never, and are capped at 20 non-revoked keys per account.
+- Add the `/api/v1` JSON API authenticated exclusively with `Authorization: Bearer <key>`: `GET /me`, `/projects`, `/projects/{projectId}`, `/projects/{projectId}/observations`, `/projects/{projectId}/events`, `/projects/{projectId}/imports`, `/projects/{projectId}/imports/{batchId}`, `POST /projects/{projectId}/imports` (raw text/csv body), `POST /projects/{projectId}/drafts/{draftId}/confirm`, `DELETE /projects/{projectId}/drafts/{draftId}`, and `POST /projects/{projectId}/imports/{batchId}/rollback`.
+- `/api/v1` runs before the web session chain, never reads cookies, answers auth failures with one generic `401` plus `WWW-Authenticate: Bearer`, and unknown paths with a JSON `404` envelope. Limits: 120 requests/minute per key, 10 failed authentications/minute per client IP; `last_used_at` is written at most once per hour per key.
+- Extract the CSV upload, draft confirmation, discard, and rollback operations into shared server services so the web upload page and the API use identical duplicate detection, auto-import, permission, audit, and rollback behaviour.
+- Audit events `api_token_created` and `api_token_revoked` record only the key name and expiry.
+- Document the API in `docs/api.md` and cover key generation, bearer auth, permissions, the import/confirm/rollback pipeline, and rate limits with unit, route-level integration, and browser tests.
+
 ## v1.5.16 - 2026-08-12
 
 - Promote populated Chrome Web Store, Firefox Add-ons, Microsoft Edge Add-ons, and other data sources into selectable dashboard tabs.

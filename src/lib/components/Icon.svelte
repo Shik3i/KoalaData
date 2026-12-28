@@ -23,6 +23,7 @@
 	import GearIcon from 'phosphor-svelte/lib/GearIcon';
 	import GlobeIcon from 'phosphor-svelte/lib/GlobeIcon';
 	import LeafIcon from 'phosphor-svelte/lib/LeafIcon';
+	import KeyIcon from 'phosphor-svelte/lib/KeyIcon';
 	import ListIcon from 'phosphor-svelte/lib/ListIcon';
 	import LockKeyIcon from 'phosphor-svelte/lib/LockKeyIcon';
 	import MoonIcon from 'phosphor-svelte/lib/MoonIcon';
@@ -67,6 +68,7 @@
 		'folder-open': FolderOpenIcon,
 		gear: GearIcon,
 		globe: GlobeIcon,
+		'key': KeyIcon,
 		leaf: LeafIcon,
 		list: ListIcon,
 		'lock-key': LockKeyIcon,

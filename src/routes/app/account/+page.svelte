@@ -15,6 +15,7 @@
 			<ul class="nav-list">
 				<li><a href="/app/account" class="active" aria-current="page"><Icon name="user-circle" /> Profile Settings</a></li>
 				<li><a href="/app/account/security"><Icon name="lock-key" /> Security & Sessions</a></li>
+				<li><a href="/app/account/tokens"><Icon name="key" /> API Keys</a></li>
 			</ul>
 		</aside>
 

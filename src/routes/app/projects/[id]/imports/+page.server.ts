@@ -1,17 +1,14 @@
 import { db } from '$lib/server/db';
-import { importBatches, dataSources, metricObservations, importDrafts } from '$lib/server/db/schema';
-import { eq, and, isNull, desc, count } from 'drizzle-orm';
+import { importBatches, dataSources, importDrafts } from '$lib/server/db/schema';
+import { eq, and, desc, count } from 'drizzle-orm';
 import { assertProjectAccess } from '$lib/server/permissions';
 import { createImportDraft, confirmImportDraft, cleanupDraft, parseStoredFilename, getDraftFilePath } from '$lib/server/csv/pipeline';
 import { parseCsv } from '$lib/server/csv/parser';
 import { getAutomaticImport } from '$lib/server/csv/auto';
-import { logAuditEvent } from '$lib/server/audit';
+import { importCsvUpload, rollbackImportBatch, ImportServiceError } from '$lib/server/imports';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import fs from 'fs';
-import path from 'path';
-import crypto from 'crypto';
-import { refreshPublicProjectStats } from '$lib/server/public-project-stats';
 
 const HISTORY_PAGE_SIZE = 50;
 const MAX_FILES_PER_UPLOAD = 20;
@@ -107,55 +104,20 @@ export const actions: Actions = {
 
 		for (const file of files) {
 			try {
-				const arrayBuffer = await file.arrayBuffer();
-				const buffer = Buffer.from(arrayBuffer);
-				const checksum = crypto.createHash('sha256').update(buffer).digest('hex');
-				const existingBatch = await db
-					.select({ id: importBatches.id })
-					.from(importBatches)
-					.where(and(
-						eq(importBatches.projectId, projectId),
-						eq(importBatches.sourceId, sourceId),
-						eq(importBatches.checksum, checksum),
-						eq(importBatches.status, 'completed'),
-						isNull(importBatches.revertedAt)
-					))
-					.limit(1);
-				if (existingBatch.length > 0) {
-					skippedCount++;
-					continue;
-				}
-
-				const parsed = parseCsv(buffer);
-				const automaticImport = getAutomaticImport(source[0].sourceType, file.name, parsed);
-
-				if (automaticImport) {
-					const draftId = await createImportDraft(
-						locals.user.id,
-						projectId,
-						sourceId,
-						file.name,
-						buffer
-					);
-					await confirmImportDraft(
-						locals.user.id,
-						locals.user.username,
-						projectId,
-						draftId,
-						automaticImport.mappingConfig,
-						ip,
-						automaticImport.detectedImporter
-					);
+				const buffer = Buffer.from(await file.arrayBuffer());
+				const outcome = await importCsvUpload(
+					{ id: locals.user.id, username: locals.user.username, ip },
+					projectId,
+					sourceId,
+					file.name,
+					buffer
+				);
+				if (outcome.status === 'imported') {
 					autoImportedCount++;
+				} else if (outcome.status === 'duplicate') {
+					skippedCount++;
 				} else {
-					const draftId = await createImportDraft(
-						locals.user.id,
-						projectId,
-						sourceId,
-						file.name,
-						buffer
-					);
-					lastManualDraftId = draftId;
+					lastManualDraftId = outcome.draftId;
 					manualCount++;
 				}
 			} catch (e: any) {
@@ -272,68 +234,20 @@ export const actions: Actions = {
 		try { ip = getClientAddress() || '127.0.0.1'; } catch (e) {}
 
 		try {
-			// Find the batch to delete physical file
-			const batchRecord = await db
-				.select()
-				.from(importBatches)
-				.where(and(eq(importBatches.id, batchId), eq(importBatches.projectId, projectId), isNull(importBatches.revertedAt)))
-				.limit(1);
-			if (batchRecord.length === 0) return fail(404, { error: 'Active import batch not found.' });
-
-			const nowTime = Math.floor(Date.now() / 1000);
-			let rawFileDeleted = !batchRecord[0].storedFilename;
-
-			{
-				const batch = batchRecord[0];
-				// Run database updates inside transaction synchronously
-				db.transaction((tx) => {
-					const updateResult = tx
-						.update(importBatches)
-						.set({
-							revertedAt: nowTime,
-							revertedBy: currentUser.id,
-							status: 'reverted'
-						})
-						.where(and(eq(importBatches.id, batchId), eq(importBatches.projectId, projectId), isNull(importBatches.revertedAt)))
-						.run();
-					if (updateResult.changes === 0) throw new Error('Import batch was already reverted.');
-					tx.delete(metricObservations).where(eq(metricObservations.importBatchId, batchId)).run();
-				});
-
-				if (batch.storedFilename && path.basename(batch.storedFilename) === batch.storedFilename) {
-					const dataDir = process.env.DATA_DIRECTORY || './data';
-					const filePath = path.join(dataDir, 'uploads', batch.storedFilename);
-					try {
-						if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-						await db.update(importBatches).set({ rawFileDeletedAt: nowTime }).where(eq(importBatches.id, batchId));
-						rawFileDeleted = true;
-					} catch (fsErr) {
-						console.error('[Rollback] Failed to delete physical CSV file:', fsErr);
-					}
-				}
-			}
-
-				await logAuditEvent(
-				currentUser.id,
-				currentUser.username,
-				'rollback_import_batch',
-				'import_batch',
-				batchId,
-				{},
-					ip
-				);
-				try {
-					await refreshPublicProjectStats([projectId]);
-				} catch (refreshError) {
-					console.error('[Public Stats] Rollback refresh failed:', refreshError);
-				}
-
-				return {
+			const { rawFileDeleted } = await rollbackImportBatch(
+				{ id: currentUser.id, username: currentUser.username, ip },
+				projectId,
+				batchId
+			);
+			return {
 				success: rawFileDeleted
 					? 'Import batch rolled back successfully. Physical files and active database observations have been purged.'
 					: 'Import batch rolled back. Its observations were purged, but the raw file could not be deleted and remains counted toward storage.'
 			};
 		} catch (e: any) {
+			if (e instanceof ImportServiceError && e.status === 404) {
+				return fail(404, { error: e.message });
+			}
 			return fail(400, { error: e.message || 'Rollback failed.' });
 		}
 	}

@@ -120,6 +120,21 @@ ORIGIN=https://data.example.com
 
 Use `GET /api/health` for container or reverse-proxy health checks. It reports service availability without exposing account or project data.
 
+## Personal API keys and JSON API
+
+Signed-in users can create personal API keys under **Account → API Keys** (`/app/account/tokens`). A key is shown once at creation (`kda_…`), stored only as a SHA-256 hash, expires after 30, 90, or 365 days (or never), and can be revoked at any time.
+
+Requests to `/api/v1` authenticate with `Authorization: Bearer <key>` only — session cookies are never read. A key acts with its owner's permissions: it can list accessible projects, read metric coverage and effective time series, inspect import history, upload CSV exports (auto-imported for recognized store reports, otherwise staged for an explicit column mapping), discard drafts, and — for owners and admins — roll back completed imports.
+
+```bash
+curl -H "Authorization: Bearer $KOALADATA_KEY" https://data.example.com/api/v1/me
+curl -X POST -H "Authorization: Bearer $KOALADATA_KEY" -H "Content-Type: text/csv" \
+  --data-binary @export.csv \
+  "https://data.example.com/api/v1/projects/$PROJECT/imports?source=$SOURCE&filename=export.csv"
+```
+
+Rate limits are 120 requests per minute per key and 10 failed authentications per minute per client IP. See [docs/api.md](docs/api.md) for the full endpoint reference.
+
 ## Backups
 
 Create a consistent SQLite backup from the running container:

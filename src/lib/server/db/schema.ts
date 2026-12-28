@@ -32,6 +32,24 @@ export const sessions = sqliteTable('sessions', {
 	expiresIdx: index('idx_sessions_expires').on(table.expiresAt)
 }));
 
+// Personal API Keys
+// Only the SHA-256 hash of a key is stored; the leading characters are kept as
+// a display prefix so owners can recognize a key in the account UI.
+export const apiTokens = sqliteTable('api_tokens', {
+	id: text('id').primaryKey(),
+	userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+	name: text('name').notNull(),
+	tokenHash: text('token_hash').notNull(),
+	tokenPrefix: text('token_prefix').notNull(),
+	createdAt: integer('created_at').notNull(),
+	expiresAt: integer('expires_at'),
+	lastUsedAt: integer('last_used_at'),
+	revokedAt: integer('revoked_at')
+}, (table) => ({
+	userIdx: index('idx_api_tokens_user').on(table.userId),
+	hashIdx: uniqueIndex('idx_api_tokens_hash').on(table.tokenHash)
+}));
+
 // System Settings
 export const systemSettings = sqliteTable('system_settings', {
 	key: text('key').primaryKey(),

@@ -33,5 +33,8 @@ Reports are reviewed as availability permits. Coordinated disclosure is requeste
 - Content Security Policy and restrictive image/connect sources.
 - Moderation gates for public listings and leaderboards.
 - Audit events with secret-field filtering and minimized persisted network identifiers.
+- Personal API keys stored only as SHA-256 hashes (12-character display prefix) with optional expiry, a 20-key-per-account cap, and immediate revocation.
+- The `/api/v1` group runs before the web session chain; it never reads cookies, accepts only `Authorization: Bearer <key>`, answers missing, malformed, unknown, revoked, expired, or inactive-owner credentials with one generic `401` (`WWW-Authenticate: Bearer`), and enforces 120 requests/minute per key plus 10 failed authentications/minute per client IP.
+- API keys carry the owner's full permissions (no read-only scopes); import and rollback endpoints apply the same project roles as the web UI, and CSV uploads must be sent as a raw text/csv body rather than a cross-site form post.
 
 See [docs/security-review.md](docs/security-review.md) for verification boundaries and [the live security page](https://data.koalastuff.net/security) for the operator-facing summary.

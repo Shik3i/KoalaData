@@ -4,6 +4,7 @@ import { checkRateLimit } from '$lib/server/security/limiter';
 import { redirect } from '@sveltejs/kit';
 import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { cleanupExpiredDrafts } from '$lib/server/csv/pipeline';
+import { authenticateApiRequest } from '$lib/server/api/auth';
 import { db } from '$lib/server/db';
 import { rateLimitRecords } from '$lib/server/db/schema';
 import { lte } from 'drizzle-orm';
@@ -31,8 +32,42 @@ export async function init() {
 	cleanupTimer.unref();
 }
 
+function applySecurityHeaders(response: Response, pathname: string): Response {
+	response.headers.set('X-Frame-Options', 'DENY');
+	response.headers.set('X-Content-Type-Options', 'nosniff');
+	response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+	response.headers.set('Permissions-Policy', 'camera=(), geolocation=(), microphone=()');
+	response.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+	if (
+		pathname.startsWith('/app') ||
+		pathname.startsWith('/admin') ||
+		pathname.startsWith('/demo') ||
+		pathname === '/login' ||
+		pathname === '/register'
+	) {
+		response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+	}
+	return response;
+}
+
 export const handle: Handle = async ({ event, resolve }) => {
 	const pathname = event.url.pathname;
+
+	// /api/v1 runs outside the web session chain: it never reads cookies, never
+	// applies CSRF/redirects, and authenticates solely with a bearer API key.
+	if (pathname === '/api/v1' || pathname.startsWith('/api/v1/')) {
+		event.locals.user = null;
+		event.locals.session = null;
+		event.locals.apiToken = null;
+		const auth = await authenticateApiRequest(event);
+		if (!auth.ok) {
+			return applySecurityHeaders(auth.response, pathname);
+		}
+		event.locals.user = auth.user;
+		event.locals.apiToken = auth.token;
+		const response = await resolve(event);
+		return applySecurityHeaders(response, pathname);
+	}
 
 	// Immediate rejection of bot/scanning traffic to avoid cluttering console logs
 	if (pathname === '/' && event.request.method === 'POST') {
@@ -105,6 +140,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	const sessionToken = event.cookies.get('session');
 	event.locals.user = null;
 	event.locals.session = null;
+	event.locals.apiToken = null;
 
 	if (sessionToken) {
 		const { session, user } = await validateSession(sessionToken);
@@ -151,24 +187,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	}
 
 	const response = await resolve(event);
-
-	// Apply security headers
-	response.headers.set('X-Frame-Options', 'DENY');
-	response.headers.set('X-Content-Type-Options', 'nosniff');
-	response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-	response.headers.set('Permissions-Policy', 'camera=(), geolocation=(), microphone=()');
-	response.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
-	if (
-		pathname.startsWith('/app') ||
-		pathname.startsWith('/admin') ||
-		pathname.startsWith('/demo') ||
-		pathname === '/login' ||
-		pathname === '/register'
-	) {
-		response.headers.set('X-Robots-Tag', 'noindex, nofollow');
-	}
-
-	return response;
+	return applySecurityHeaders(response, pathname);
 };
 
 export const handleError: HandleServerError = ({ error, event }) => {
