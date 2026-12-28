@@ -78,7 +78,7 @@
 						creating = true;
 						return async ({ update }) => {
 							try {
-								await update();
+								await update({ reset: true });
 							} finally {
 								creating = false;
 							}

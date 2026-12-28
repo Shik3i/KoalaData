@@ -19,7 +19,7 @@ function parseJsonObject(value: string): Record<string, unknown> | null {
 export const GET: RequestHandler = async ({ locals, params }) => {
 	if (!locals.user || !locals.apiToken) return apiUnauthorized();
 	try {
-		const { project } = await assertProjectAccess(locals.user.id, params.projectId, 'viewer');
+		const { project, membershipRole } = await assertProjectAccess(locals.user.id, params.projectId, 'viewer');
 		const rows = await db
 			.select()
 			.from(importBatches)
@@ -29,12 +29,8 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 		const batch = rows[0];
 		return apiJson({
 			import: {
-				...serializeImportBatch(batch),
-				mapping_config: parseJsonObject(batch.mappingConfig),
-				reverted_by: batch.revertedBy,
-				raw_file_deleted_at: batch.rawFileDeletedAt
-					? new Date(batch.rawFileDeletedAt * 1000).toISOString()
-					: null
+				...serializeImportBatch(batch, membershipRole !== 'viewer'),
+				mapping_config: parseJsonObject(batch.mappingConfig)
 			}
 		});
 	} catch (error) {

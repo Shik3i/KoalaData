@@ -16,6 +16,11 @@ Signed-in users manage keys under **Account → API Keys** (`/app/account/tokens
 - Up to 20 non-revoked keys per account.
 - Revocation takes effect immediately. Audit events `api_token_created` and
   `api_token_revoked` record only the key name and expiry.
+- Changing the account password revokes web sessions but not API keys; revoke keys
+  explicitly under Account → API Keys.
+- Import validation problems (bad mapping, unusable CSV rows, quota) answer
+  `400 invalid_request` with the reason; database or file-system failures answer a
+  generic `500 internal` and stay in the server log.
 
 ## Conventions
 
@@ -23,8 +28,10 @@ Signed-in users manage keys under **Account → API Keys** (`/app/account/tokens
 - Headers: `Authorization: Bearer <key>`; responses use `Cache-Control: no-store`.
 - Timestamps are ISO 8601 UTC strings; metric dates are `YYYY-MM-DD`.
 - Errors use one envelope: `{"error": {"code": "...", "message": "..."}}` with codes
-  `unauthorized`, `forbidden`, `not_found`, `invalid_request`, `conflict`,
-  `payload_too_large`, `rate_limited`, and `internal`.
+  `unauthorized`, `forbidden`, `not_found`, `method_not_allowed`, `invalid_request`,
+  `conflict`, `payload_too_large`, `rate_limited`, and `internal`. Unknown paths
+  answer `404` and unsupported methods on a known path answer `405`, both as this
+  JSON envelope.
 - `401` responses carry `WWW-Authenticate: Bearer`. Missing, malformed, unknown,
   revoked, expired keys, and keys of non-active users all produce the same generic
   `401`.
@@ -115,6 +122,9 @@ as `cursor` to page backwards.
 }
 ```
 
+`error_message` is only included for project owners, editors, and admins; other
+viewers of a public project see the batch status without failure diagnostics.
+
 ### `POST /projects/{projectId}/imports`
 
 Uploads one CSV file for a data source of the project.
@@ -122,9 +132,10 @@ Uploads one CSV file for a data source of the project.
 - `source` (required): data source id from the project detail.
 - `filename` (optional, default `upload.csv`): original file name; used for
   duplicate detection messages and store-export auto-detection.
-- Body: the raw CSV bytes with `Content-Type: text/csv`. Do **not** send a
-  `multipart/form-data` or `application/x-www-form-urlencoded` form; SvelteKit's
-  cross-site form protection rejects those.
+- Body: the raw CSV bytes with `Content-Type: text/csv` (`application/octet-stream`
+  works too). Do **not** send `multipart/form-data`, `application/x-www-form-urlencoded`,
+  or `text/plain`: SvelteKit's cross-site form protection rejects those with a plain
+  `403` before the API sees them.
 - The uploader's CSV size, row-count, and storage limits apply.
 
 Three outcomes:
@@ -174,7 +185,8 @@ Discards a pending draft and its temporary file. Returns
 ### `POST /projects/{projectId}/imports/{batchId}/rollback`
 
 Reverts a completed import: marks the batch `reverted`, deletes its observations,
-removes the stored raw CSV, and refreshes public stats. Owner/admin only.
+removes the stored raw CSV, and refreshes public stats. Owner/admin only. Failed or
+already reverted batches answer `404`.
 
 ```json
 { "status": "reverted", "batch_id": "…", "raw_file_deleted": true }

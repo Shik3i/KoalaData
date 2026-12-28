@@ -64,7 +64,8 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
 	}
 
 	try {
-		const { project } = await assertProjectAccess(locals.user.id, params.projectId, 'viewer');
+		const { project, membershipRole } = await assertProjectAccess(locals.user.id, params.projectId, 'viewer');
+		const includeDiagnostics = membershipRole !== 'viewer';
 		const conditions = [eq(importBatches.projectId, project.id)];
 		if (cursor) {
 			const olderThanCursor = or(
@@ -83,7 +84,7 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
 		const page = hasMore ? rows.slice(0, limit) : rows;
 		const last = page[page.length - 1];
 		return apiJson({
-			imports: page.map(serializeImportBatch),
+			imports: page.map((batch) => serializeImportBatch(batch, includeDiagnostics)),
 			has_more: hasMore,
 			next_cursor: hasMore && last ? encodeCursor(last) : null
 		});
@@ -106,8 +107,9 @@ export const POST: RequestHandler = async (event) => {
 
 	const sourceId = url.searchParams.get('source')?.trim() || '';
 	if (!sourceId) return apiInvalidRequest('Query parameter "source" is required.');
-	const filename = (url.searchParams.get('filename')?.trim() || 'upload.csv').slice(0, MAX_FILENAME_LENGTH);
-	if (!filename) return apiInvalidRequest('Query parameter "filename" must not be empty.');
+	// Count code points, not UTF-16 units, so a long name never splits a surrogate pair.
+	const rawFilename = url.searchParams.get('filename')?.trim() || 'upload.csv';
+	const filename = [...rawFilename].slice(0, MAX_FILENAME_LENGTH).join('') || 'upload.csv';
 
 	const contentType = (request.headers.get('content-type') || '').toLowerCase();
 	if (contentType.startsWith('multipart/form-data') || contentType === 'application/x-www-form-urlencoded') {
@@ -162,11 +164,10 @@ export const POST: RequestHandler = async (event) => {
 		);
 	} catch (error) {
 		if (error instanceof ImportServiceError) {
+			if (error.status === 404) return apiNotFound(error.message);
 			if (error.status >= 500) return apiFailure(error);
-			return apiError(error.status, error.status === 404 ? 'not_found' : 'invalid_request', error.message);
+			return apiError(error.status, 'invalid_request', error.message);
 		}
-		const message = error instanceof Error ? error.message : '';
-		if (message.startsWith('CSV')) return apiInvalidRequest(message);
 		return apiFailure(error);
 	}
 };

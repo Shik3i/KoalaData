@@ -10,6 +10,19 @@ import { getUserLimits } from '../limits';
 import { refreshPublicProjectStats } from '../public-project-stats';
 
 const DRAFTS_TTL_MS = 60 * 60 * 1000; // 1 hour
+
+/**
+ * A user-correctable import problem (bad CSV content, mapping, or quota).
+ * Callers map this to a 400 response; any other failure inside the import
+ * transaction is a server/database fault and is rethrown as "Import failed: …".
+ */
+export class ImportValidationError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = 'ImportValidationError';
+	}
+}
+
 const DATE_FORMATS = new Set(['YYYY-MM-DD', 'DD.MM.YYYY', 'MM/DD/YYYY', 'DD/MM/YYYY']);
 const METRIC_TYPES = new Set(['active_users', 'installs', 'uninstalls', 'net_growth', 'store_impressions', 'store_page_views', 'downloads', 'custom']);
 const METRIC_UNITS = new Set(['count', 'percentage', 'custom']);
@@ -507,7 +520,7 @@ export async function confirmImportDraft(
 				.where(eq(importDrafts.userId, userId))
 				.get();
 			if (storageBytes + Number(pendingStorage?.val || 0) + draftStat.size > limits.maxStorageBytes) {
-				throw new Error(`CSV import size violates your storage quota of ${limits.maxStorageBytes / (1024 * 1024)}MB.`);
+				throw new ImportValidationError(`CSV import size violates your storage quota of ${limits.maxStorageBytes / (1024 * 1024)}MB.`);
 			}
 
 			// Resolve or create Metric Definitions synchronously inside the transaction
@@ -553,7 +566,7 @@ export async function confirmImportDraft(
 				try {
 					const rawDate = row[dateColIdx];
 					if (rawDate === undefined || rawDate === null) {
-						throw new Error(`Date column at index ${dateColIdx} is missing in row ${rIdx + 1}`);
+						throw new ImportValidationError(`Date column at index ${dateColIdx} is missing in row ${rIdx + 1}`);
 					}
 					const parsedDate = parseDateString(rawDate, mappingConfig.dateFormat);
 
@@ -563,7 +576,7 @@ export async function confirmImportDraft(
 					for (const m of metricMappings) {
 						const rawVal = row[m.columnIndex];
 						if (rawVal === undefined || rawVal === null) {
-							throw new Error(`Metric column at index ${m.columnIndex} is missing in row ${rIdx + 1}`);
+							throw new ImportValidationError(`Metric column at index ${m.columnIndex} is missing in row ${rIdx + 1}`);
 						}
 						const parsedVal = parseNumericValue(rawVal);
 						const metricDef = dbMetricsMap.get(m.columnName)!;
@@ -605,7 +618,7 @@ export async function confirmImportDraft(
 				}
 			}
 			if (observationRows.length === 0) {
-				throw new Error('The CSV did not contain any valid observations for the selected mapping.');
+				throw new ImportValidationError('The CSV did not contain any valid observations for the selected mapping.');
 			}
 
 			// Write the import batch record
@@ -706,6 +719,11 @@ export async function confirmImportDraft(
 			actorIp
 		);
 
+		if (txError instanceof ImportValidationError) {
+			// The failed batch record above already carries the reason; the caller
+			// responds with a 400 instead of reporting a server fault.
+			throw txError;
+		}
 		throw new Error(`Import failed: ${txError.message}`);
 	}
 }

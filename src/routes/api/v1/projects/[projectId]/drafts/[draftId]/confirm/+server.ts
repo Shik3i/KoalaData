@@ -3,7 +3,9 @@ import { assertProjectAccess } from '$lib/server/permissions';
 import { confirmCsvDraft, ImportServiceError } from '$lib/server/imports';
 import { parseImportMapping } from '$lib/server/api/import-mapping';
 import { clientAddress } from '$lib/server/api/auth';
-import { apiError, apiFailure, apiInvalidRequest, apiJson, apiNotFound, apiUnauthorized } from '$lib/server/api/http';
+import { apiError, apiFailure, apiInvalidRequest, apiJson, apiNotFound, apiPayloadTooLarge, apiUnauthorized } from '$lib/server/api/http';
+
+const MAX_MAPPING_BODY_BYTES = 256 * 1024;
 
 /**
  * POST /api/v1/projects/{projectId}/drafts/{draftId}/confirm
@@ -20,6 +22,10 @@ import { apiError, apiFailure, apiInvalidRequest, apiJson, apiNotFound, apiUnaut
 export const POST: RequestHandler = async (event) => {
 	const { locals, params, request } = event;
 	if (!locals.user || !locals.apiToken) return apiUnauthorized();
+	const declaredLength = Number(request.headers.get('content-length') || '0');
+	if (Number.isFinite(declaredLength) && declaredLength > MAX_MAPPING_BODY_BYTES) {
+		return apiPayloadTooLarge('The mapping request body must be at most 256KB.');
+	}
 
 	let body: unknown;
 	try {

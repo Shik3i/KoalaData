@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { eq } from 'drizzle-orm';
 import { initDb } from '../db/setup';
 import db from '../db';
-import { apiTokens, dataSources, projectEvents, projectMembers, projects, users } from '../db/schema';
+import { apiTokens, dataSources, importBatches, metricDefinitions, projectEvents, projectMembers, projects, users } from '../db/schema';
 import { generateApiToken, hashApiToken, apiTokenDisplayPrefix } from '../api-token';
 import { API_FAILURE_RATE_LIMIT, API_TOKEN_RATE_LIMIT, authenticateApiRequest } from './auth';
 import { GET as getMe } from '../../../routes/api/v1/me/+server';
@@ -649,6 +649,145 @@ describe('/api/v1 import pipeline', () => {
 
 		const viewerEvents = await readJson(await callRoute(listEvents, bearerOptions(viewer, `/api/v1/projects/${project.id}/events`, { params: { projectId: project.id } })));
 		expect(viewerEvents.events.map((event: any) => event.title)).toEqual(['Published event']);
+	});
+
+	it('keeps pipeline validation failures as 400 and database faults as 500', async () => {
+		const owner = await createUser('valowner');
+		const project = await createProject(owner.id);
+		const chromeSource = await createSource(project.id, 'chrome_web_store');
+		// Recognized headers but no usable rows: auto-import fails with a validation error.
+		const brokenChrome = 'Datum,Installationen\nkein-datum,abc\n';
+		const failedImport = await upload(owner, project.id, chromeSource.id, brokenChrome, 'chrome-export.csv');
+		expect(failedImport.status).toBe(400);
+		const failedBody = await readJson(failedImport);
+		expect(failedBody.error.code).toBe('invalid_request');
+		expect(failedBody.error.message).toContain('valid observations');
+		expect(JSON.stringify(failedBody)).not.toContain('Import failed:');
+
+		// The failed attempt is preserved in history, but a failed batch cannot be rolled back.
+		const failedBatch = (
+			await db.select().from(importBatches).where(eq(importBatches.projectId, project.id)).limit(1)
+		)[0];
+		expect(failedBatch.status).toBe('failed');
+		expect(failedBatch.errorMessage).toBeTruthy();
+		const rollbackFailed = await callRoute(rollbackImport, {
+			user: owner,
+			path: `/api/v1/projects/${project.id}/imports/${failedBatch.id}/rollback`,
+			params: { projectId: project.id, batchId: failedBatch.id },
+			method: 'POST'
+		});
+		expect(rollbackFailed.status).toBe(404);
+
+		// A mapping confirm whose CSV yields no usable observation fails as a client error, not a 500.
+		const genericSource = await createSource(project.id);
+		const draft = await readJson(await upload(owner, project.id, genericSource.id, 'Date,Users\nnot-a-date,abc\n'));
+		expect(draft.status).toBe('needs_mapping');
+		const unusableRows = await callRoute(confirmDraft, {
+			user: owner,
+			path: `/api/v1/projects/${project.id}/drafts/${draft.draft_id}/confirm`,
+			params: { projectId: project.id, draftId: draft.draft_id },
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ date_column: 'Date', metrics: [{ column: 'Users' }] })
+		});
+		expect(unusableRows.status).toBe(400);
+		const unusableBody = await readJson(unusableRows);
+		expect(unusableBody.error.code).toBe('invalid_request');
+		expect(unusableBody.error.message).toContain('valid observations');
+	});
+
+	it('rejects cross-project source and metric references', async () => {
+		const owner = await createUser('crossowner');
+		const other = await createUser('crossother');
+		const project = await createProject(owner.id);
+		const foreignProject = await createProject(other.id, { visibility: 'private' });
+		const foreignSource = await createSource(foreignProject.id);
+		const foreignMetricProject = await createProject(owner.id);
+		const foreignMetricSource = await createSource(foreignMetricProject.id);
+		const metricId = crypto.randomUUID();
+		const now = Math.floor(Date.now() / 1000);
+		await db.insert(metricDefinitions).values({
+			id: metricId,
+			sourceId: foreignMetricSource.id,
+			metricType: 'installs',
+			name: 'Installs',
+			unit: 'count',
+			aggregation: 'sum',
+			isCumulative: 0,
+			participatesInLeaderboard: 1,
+			createdAt: now
+		});
+
+		const crossSource = await upload(owner, project.id, foreignSource.id);
+		expect(crossSource.status).toBe(400);
+		expect((await readJson(crossSource)).error.message).toContain('does not belong to this project');
+
+		const crossMetric = await callRoute(getObservations, bearerOptions(owner, `/api/v1/projects/${project.id}/observations?metric=${metricId}`, { params: { projectId: project.id } }));
+		expect(crossMetric.status).toBe(404);
+
+		const foreignDetail = await callRoute(getProject, bearerOptions(owner, `/api/v1/projects/${foreignProject.id}`, { params: { projectId: foreignProject.id } }));
+		expect(foreignDetail.status).toBe(404);
+	});
+
+	it('hides import failure diagnostics from public viewers', async () => {
+		const owner = await createUser('diagowner');
+		const viewer = await createUser('diagviewer');
+		const project = await createProject(owner.id);
+		const chromeSource = await createSource(project.id, 'chrome_web_store');
+		await upload(owner, project.id, chromeSource.id, 'Datum,Installationen\nkein-datum,abc\n', 'chrome-export.csv');
+
+		const ownerList = await readJson(await callRoute(listImports, bearerOptions(owner, `/api/v1/projects/${project.id}/imports`, { params: { projectId: project.id } })));
+		expect(ownerList.imports).toHaveLength(1);
+		expect(typeof ownerList.imports[0].error_message).toBe('string');
+
+		const viewerList = await readJson(await callRoute(listImports, bearerOptions(viewer, `/api/v1/projects/${project.id}/imports`, { params: { projectId: project.id } })));
+		expect(viewerList.imports).toHaveLength(1);
+		expect(viewerList.imports[0]).not.toHaveProperty('error_message');
+		expect(viewerList.imports[0].status).toBe('failed');
+
+		const viewerDetail = await readJson(await callRoute(getImport, bearerOptions(viewer, `/api/v1/projects/${project.id}/imports/${ownerList.imports[0].id}`, { params: { projectId: project.id, batchId: ownerList.imports[0].id } })));
+		expect(viewerDetail.import).not.toHaveProperty('error_message');
+		expect(viewerDetail.import).not.toHaveProperty('reverted_by');
+		expect(viewerDetail.import).not.toHaveProperty('raw_file_deleted_at');
+		expect(viewerDetail.import.mapping_config).not.toBeNull();
+	});
+
+	it('pages import history with an opaque cursor without gaps or duplicates', async () => {
+		const owner = await createUser('pageowner');
+		const project = await createProject(owner.id);
+		const source = await createSource(project.id);
+		const batchIds: string[] = [];
+		for (let i = 0; i < 3; i++) {
+			const draft = await readJson(await upload(owner, project.id, source.id, `Date,Users\n2026-01-0${i + 1},${i + 1}\n`));
+			const confirmed = await readJson(await callRoute(confirmDraft, {
+				user: owner,
+				path: `/api/v1/projects/${project.id}/drafts/${draft.draft_id}/confirm`,
+				params: { projectId: project.id, draftId: draft.draft_id },
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ date_column: 'Date', metrics: [{ column: 'Users' }] })
+			}));
+			batchIds.push(confirmed.batch_id);
+		}
+
+		const firstPage = await readJson(await callRoute(listImports, bearerOptions(owner, `/api/v1/projects/${project.id}/imports?limit=2`, { params: { projectId: project.id } })));
+		expect(firstPage.imports).toHaveLength(2);
+		expect(firstPage.has_more).toBe(true);
+		expect(typeof firstPage.next_cursor).toBe('string');
+
+		const secondPage = await readJson(await callRoute(listImports, bearerOptions(owner, `/api/v1/projects/${project.id}/imports?limit=2&cursor=${encodeURIComponent(firstPage.next_cursor)}`, { params: { projectId: project.id } })));
+		expect(secondPage.imports).toHaveLength(1);
+		expect(secondPage.has_more).toBe(false);
+		expect(secondPage.next_cursor).toBeNull();
+
+		const seen = [...firstPage.imports, ...secondPage.imports].map((item: any) => item.id);
+		expect(new Set(seen).size).toBe(3);
+		expect(seen.sort()).toEqual([...batchIds].sort());
+
+		const badCursor = await callRoute(listImports, bearerOptions(owner, `/api/v1/projects/${project.id}/imports?cursor=abc`, { params: { projectId: project.id } }));
+		expect(badCursor.status).toBe(400);
+		const badLimit = await callRoute(listImports, bearerOptions(owner, `/api/v1/projects/${project.id}/imports?limit=0`, { params: { projectId: project.id } }));
+		expect(badLimit.status).toBe(400);
 	});
 
 	it('answers unknown /api/v1 paths with the JSON 404 envelope', async () => {

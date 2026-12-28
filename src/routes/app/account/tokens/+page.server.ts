@@ -33,7 +33,7 @@ export const load: PageServerLoad = async ({ locals, setHeaders }) => {
 		.select()
 		.from(apiTokens)
 		.where(eq(apiTokens.userId, locals.user.id))
-		.orderBy(desc(apiTokens.createdAt));
+		.orderBy(desc(apiTokens.createdAt), desc(apiTokens.id));
 	const now = Math.floor(Date.now() / 1000);
 
 	return {
@@ -79,16 +79,43 @@ export const actions: Actions = {
 		const expiryDays = resolveApiTokenExpiryDays(data.get('expires_in')?.toString());
 		const expiresAt = expiryDays > 0 ? now + expiryDays * 24 * 60 * 60 : null;
 		const tokenId = crypto.randomUUID();
+		const userId = locals.user.id;
 
-		await db.insert(apiTokens).values({
-			id: tokenId,
-			userId: locals.user.id,
-			name,
-			tokenHash: hashApiToken(plaintext),
-			tokenPrefix: apiTokenDisplayPrefix(plaintext),
-			createdAt: now,
-			expiresAt
-		});
+		// Re-check the active-key cap inside the insert transaction so two
+		// concurrent create requests cannot both slip past the limit.
+		let limitReached = false;
+		try {
+			db.transaction((tx) => {
+				const active = tx
+					.select({ id: apiTokens.id })
+					.from(apiTokens)
+					.where(and(eq(apiTokens.userId, userId), isNull(apiTokens.revokedAt)))
+					.all();
+				if (active.length >= API_TOKEN_MAX_ACTIVE_PER_USER) {
+					limitReached = true;
+					return;
+				}
+				tx.insert(apiTokens)
+					.values({
+						id: tokenId,
+						userId,
+						name,
+						tokenHash: hashApiToken(plaintext),
+						tokenPrefix: apiTokenDisplayPrefix(plaintext),
+						createdAt: now,
+						expiresAt
+					})
+					.run();
+			});
+		} catch (error) {
+			console.error('[API Tokens] Creating a key failed:', error);
+			return fail(500, { error: 'Could not create the API key. Please try again.' });
+		}
+		if (limitReached) {
+			return fail(400, {
+				error: `You can have at most ${API_TOKEN_MAX_ACTIVE_PER_USER} active API keys. Revoke one before creating another.`
+			});
+		}
 
 		await logAuditEvent(
 			locals.user.id,

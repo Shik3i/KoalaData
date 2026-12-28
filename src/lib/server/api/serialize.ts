@@ -176,7 +176,7 @@ export async function metricStatsForSources(sourceIds: string[]): Promise<Map<st
 	return stats;
 }
 
-export function serializeImportBatch(batch: ImportBatchRow) {
+export function serializeImportBatch(batch: ImportBatchRow, includeDiagnostics = false) {
 	return {
 		id: batch.id,
 		project_id: batch.projectId,
@@ -191,7 +191,9 @@ export function serializeImportBatch(batch: ImportBatchRow) {
 		start_date: batch.startDate,
 		end_date: batch.endDate,
 		detected_importer: batch.detectedImporter,
-		error_message: batch.errorMessage,
+		// Failure details can carry storage paths or database text, so only
+		// project members see them; public viewers get the bare status.
+		...(includeDiagnostics ? { error_message: batch.errorMessage } : {}),
 		created_at: isoTime(batch.createdAt),
 		completed_at: isoTime(batch.completedAt),
 		reverted_at: isoTime(batch.revertedAt)

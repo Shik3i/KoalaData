@@ -5,6 +5,7 @@ import { redirect } from '@sveltejs/kit';
 import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { cleanupExpiredDrafts } from '$lib/server/csv/pipeline';
 import { authenticateApiRequest } from '$lib/server/api/auth';
+import { apiError, API_MESSAGES } from '$lib/server/api/http';
 import { db } from '$lib/server/db';
 import { rateLimitRecords } from '$lib/server/db/schema';
 import { lte } from 'drizzle-orm';
@@ -66,6 +67,14 @@ export const handle: Handle = async ({ event, resolve }) => {
 		event.locals.user = auth.user;
 		event.locals.apiToken = auth.token;
 		const response = await resolve(event);
+		// SvelteKit answers an exported-path method mismatch with a plain-text 405;
+		// keep the API contract JSON-only.
+		if (response.status === 405) {
+			return applySecurityHeaders(
+				apiError(405, 'method_not_allowed', API_MESSAGES.methodNotAllowed),
+				pathname
+			);
+		}
 		return applySecurityHeaders(response, pathname);
 	}
 

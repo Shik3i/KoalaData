@@ -7,6 +7,8 @@
 - `/api/v1` runs before the web session chain, never reads cookies, answers auth failures with one generic `401` plus `WWW-Authenticate: Bearer`, and unknown paths with a JSON `404` envelope. Limits: 120 requests/minute per key, 10 failed authentications/minute per client IP; `last_used_at` is written at most once per hour per key.
 - Extract the CSV upload, draft confirmation, discard, and rollback operations into shared server services so the web upload page and the API use identical duplicate detection, auto-import, permission, audit, and rollback behaviour.
 - Audit events `api_token_created` and `api_token_revoked` record only the key name and expiry.
+- Classify import failures: CSV/mapping/quota problems inside the import transaction raise a typed `ImportValidationError` and answer `400 invalid_request` in the API, while database or file-system faults stay a generic `500` with details only in the server log.
+- Restrict rollback to `completed` import batches, hide failure diagnostics and internal rollback fields from public viewers, answer unsupported API methods with the JSON `405` envelope, and document the accepted upload content types.
 - Document the API in `docs/api.md` and cover key generation, bearer auth, permissions, the import/confirm/rollback pipeline, and rate limits with unit, route-level integration, and browser tests.
 
 ## v1.5.16 - 2026-08-12

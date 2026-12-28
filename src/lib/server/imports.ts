@@ -4,7 +4,7 @@ import path from 'path';
 import db from './db';
 import { importBatches, importDrafts, dataSources, metricObservations } from './db/schema';
 import { and, eq, isNull } from 'drizzle-orm';
-import { createImportDraft, confirmImportDraft, cleanupDraft } from './csv/pipeline';
+import { createImportDraft, confirmImportDraft, cleanupDraft, ImportValidationError } from './csv/pipeline';
 import { parseCsv } from './csv/parser';
 import { getAutomaticImport, type AutomaticImporter } from './csv/auto';
 import { logAuditEvent } from './audit';
@@ -24,6 +24,27 @@ export class ImportServiceError extends Error {
 		this.name = 'ImportServiceError';
 		this.status = status;
 	}
+}
+
+/**
+ * Classifies a pipeline failure: user-correctable problems stay a 400 with
+ * their explanation, while database or file-system faults become a generic 500
+ * whose details only go to the server log.
+ */
+export function toImportServiceError(error: unknown): ImportServiceError {
+	if (error instanceof ImportServiceError) return error;
+	if (error instanceof ImportValidationError) return new ImportServiceError(400, error.message);
+	const name = error instanceof Error ? error.name : '';
+	const message = error instanceof Error ? error.message : '';
+	if (name === 'SqliteError' || message.startsWith('Import failed:')) {
+		console.error('[CSV Pipeline] Import failed:', error);
+		return new ImportServiceError(500, 'Import failed.');
+	}
+	if (message.startsWith('Failed to store original file')) {
+		console.error('[CSV Pipeline] Storing the uploaded file failed:', error);
+		return new ImportServiceError(500, 'Failed to store the uploaded file.');
+	}
+	return new ImportServiceError(400, message || 'Import failed.');
 }
 
 export interface ImportActor {
@@ -88,25 +109,29 @@ export async function importCsvUpload(
 	const automaticImport = getAutomaticImport(source[0].sourceType, originalFilename, parsed);
 
 	if (automaticImport) {
-		const draftId = await createImportDraft(actor.id, projectId, sourceId, originalFilename, buffer);
-		const result = await confirmImportDraft(
-			actor.id,
-			actor.username,
-			projectId,
-			draftId,
-			automaticImport.mappingConfig,
-			actor.ip,
-			automaticImport.detectedImporter
-		);
-		return {
-			status: 'imported',
-			batchId: result.batchId,
-			rowCount: result.rowCount,
-			duplicateCount: result.duplicateCount,
-			overlapCount: result.overlapCount,
-			warningCount: result.warningCount,
-			detectedImporter: automaticImport.detectedImporter
-		};
+		try {
+			const draftId = await createImportDraft(actor.id, projectId, sourceId, originalFilename, buffer);
+			const result = await confirmImportDraft(
+				actor.id,
+				actor.username,
+				projectId,
+				draftId,
+				automaticImport.mappingConfig,
+				actor.ip,
+				automaticImport.detectedImporter
+			);
+			return {
+				status: 'imported',
+				batchId: result.batchId,
+				rowCount: result.rowCount,
+				duplicateCount: result.duplicateCount,
+				overlapCount: result.overlapCount,
+				warningCount: result.warningCount,
+				detectedImporter: automaticImport.detectedImporter
+			};
+		} catch (error) {
+			throw toImportServiceError(error);
+		}
 	}
 
 	const draftId = await createImportDraft(actor.id, projectId, sourceId, originalFilename, buffer);
@@ -134,13 +159,7 @@ export async function confirmCsvDraft(
 	try {
 		return await confirmImportDraft(actor.id, actor.username, projectId, draftId, mappingConfig, actor.ip);
 	} catch (error) {
-		const message = error instanceof Error ? error.message : 'Import mapping failed.';
-		if (message.startsWith('Import failed:')) {
-			// Database rollback details stay in the server log, never in API output.
-			console.error('[CSV Pipeline] Import confirmation failed:', error);
-			throw new ImportServiceError(500, 'Import failed.');
-		}
-		throw new ImportServiceError(400, message);
+		throw toImportServiceError(error);
 	}
 }
 
@@ -173,7 +192,14 @@ export async function rollbackImportBatch(
 	const batchRecord = await db
 		.select()
 		.from(importBatches)
-		.where(and(eq(importBatches.id, batchId), eq(importBatches.projectId, projectId), isNull(importBatches.revertedAt)))
+		.where(
+			and(
+				eq(importBatches.id, batchId),
+				eq(importBatches.projectId, projectId),
+				eq(importBatches.status, 'completed'),
+				isNull(importBatches.revertedAt)
+			)
+		)
 		.limit(1);
 	if (batchRecord.length === 0) {
 		throw new ImportServiceError(404, 'Active import batch not found.');
@@ -191,7 +217,14 @@ export async function rollbackImportBatch(
 				revertedBy: actor.id,
 				status: 'reverted'
 			})
-			.where(and(eq(importBatches.id, batchId), eq(importBatches.projectId, projectId), isNull(importBatches.revertedAt)))
+			.where(
+				and(
+					eq(importBatches.id, batchId),
+					eq(importBatches.projectId, projectId),
+					eq(importBatches.status, 'completed'),
+					isNull(importBatches.revertedAt)
+				)
+			)
 			.run();
 		if (updateResult.changes === 0) throw new ImportServiceError(404, 'Import batch was already reverted.');
 		tx.delete(metricObservations).where(eq(metricObservations.importBatchId, batchId)).run();

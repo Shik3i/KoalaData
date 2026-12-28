@@ -11,6 +11,7 @@ export type ApiErrorCode =
 	| 'unauthorized'
 	| 'forbidden'
 	| 'not_found'
+	| 'method_not_allowed'
 	| 'invalid_request'
 	| 'conflict'
 	| 'payload_too_large'
@@ -23,6 +24,7 @@ export const API_MESSAGES = {
 	unauthorized: 'Authentication required.',
 	forbidden: 'You do not have permission to access this resource.',
 	notFound: 'Not found.',
+	methodNotAllowed: 'Method not allowed for this endpoint.',
 	invalidRequest: 'The request is invalid.',
 	conflict: 'The request conflicts with the current state of the resource.',
 	rateLimited: 'Too many requests. Try again later.',
