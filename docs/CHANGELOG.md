@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.5.19 - 2026-12-28
 
 - Add personal API keys: signed-in users create, list, and revoke keys under `/app/account/tokens` (linked from the account settings navigation). Keys use the `kda_` format, are shown once at creation, are stored only as SHA-256 hashes with a 12-character display prefix, optionally expire after 30/90/365 days or never, and are capped at 20 non-revoked keys per account.
 - Add the `/api/v1` JSON API authenticated exclusively with `Authorization: Bearer <key>`: `GET /me`, `/projects`, `/projects/{projectId}`, `/projects/{projectId}/observations`, `/projects/{projectId}/events`, `/projects/{projectId}/imports`, `/projects/{projectId}/imports/{batchId}`, `POST /projects/{projectId}/imports` (raw text/csv body), `POST /projects/{projectId}/drafts/{draftId}/confirm`, `DELETE /projects/{projectId}/drafts/{draftId}`, and `POST /projects/{projectId}/imports/{batchId}/rollback`.
