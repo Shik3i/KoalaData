@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.5.20 - 2026-12-28
 
 - Add `POST /api/v1/projects` to create a project through the JSON API with the same validation, project limit, slug rules, initial Chrome Web Store source, and audit event as the web form. Project creation is now shared by both entry points in `src/lib/server/project-create.ts`; the web form answers `409` when the project limit is reached.
 
