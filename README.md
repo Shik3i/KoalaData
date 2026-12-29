@@ -88,6 +88,14 @@ Use an immutable container tag instead of `latest` for production deployments:
 docker pull ghcr.io/shik3i/koaladata:vX.Y.Z
 ```
 
+Published images carry a signed [artifact attestation](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations) that binds the digest to this repository and its publish workflow:
+
+```bash
+gh attestation verify oci://ghcr.io/shik3i/koaladata:latest -R Shik3i/KoalaData
+```
+
+Images published before the attestation step existed have none.
+
 ## Configuration
 
 | Variable | Purpose | Default |

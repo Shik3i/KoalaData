@@ -16,6 +16,8 @@ permissions:
   actions: read
   contents: read
   packages: write
+  id-token: write
+  attestations: write
 
 concurrency:
   group: publish-container
@@ -143,3 +145,10 @@ jobs:
             echo "- Verified by CI run: \`$CI_RUN_ID\`"
             echo "- Digest: \`$CANDIDATE_DIGEST\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attest published image
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ghcr.io/shik3i/koaladata
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
